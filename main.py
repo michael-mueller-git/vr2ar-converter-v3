@@ -66,9 +66,10 @@ JOB_VERSION = 7
 SSIM_THRESHOLD = float(os.environ.get("SSIM_THRESHOLD", "0.983"))
 MODELS_DIR = "/app/model"
 OUTPUT_DIR = "/app/output"
-DEFAULT_MODEL = "MatAnyone 2"
+# MatAnyone-E is the default; fall back to MatAnyone 2 if its package is missing
+DEFAULT_MODEL = "MatAnyone-E" if get_matanyone_e_model is not None else "MatAnyone 2"
 # ...
-MODEL_NAMES = ["MatAnyone 2", "MatAnyone-E", "MatAnyone"]
+MODEL_NAMES = ["MatAnyone-E", "MatAnyone 2", "MatAnyone"]
 AR_WRITER_NAMES = ["PythonVideoWriter", "FFmpegPipedWriter"]
 DEFAULT_AR_WRITER = "PythonVideoWriter"
 MODEL_FILE_MAPPING = {
@@ -120,6 +121,38 @@ else:
 
 
 _loaded_models = {}
+
+
+def format_duration(seconds):
+    seconds = max(0, int(round(seconds)))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+class EtaEstimator:
+    """Estimate remaining time from the average duration of processed frames.
+
+    Each model step (forward or reverse tracking) counts as one unit of work,
+    so the reverse tracking subprocess is reflected in the rate.
+    """
+
+    def __init__(self):
+        self.start_time = None
+        self.units = 0
+
+    def step(self):
+        if self.start_time is None:
+            # first step only starts the clock, it is excluded from the rate
+            self.start_time = time.time()
+            return
+        self.units += 1
+
+    def eta(self, remaining_units):
+        if self.start_time is None or self.units < 5:
+            return "ETA: calculating..."
+        per_unit = (time.time() - self.start_time) / self.units
+        return f"ETA: {format_duration(per_unit * max(0, remaining_units))}"
 
 
 def validate_models():
@@ -356,6 +389,8 @@ def process_with_reverse_tracking(
     else:
         ar_writer_instance = PythonVideoWriter(video, "process/masks", output_height, not keepEq and "eq" == projection, crf)
     WORKER_STATUS = "Process Video..."
+    eta = EtaEstimator()
+    total_frames = video_info.length or 0
     while ffmpeg.isOpen():
         img = ffmpeg.read()
         if img is None:
@@ -440,7 +475,8 @@ def process_with_reverse_tracking(
             )
             continue
 
-        WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length}"
+        eta.step()
+        WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - {eta.eta(total_frames - current_frame)}"
 
         mask_output_L = processor1.output_prob_to_mask(output_prob_L)
         mask_output_R = processor2.output_prob_to_mask(output_prob_R)
@@ -504,7 +540,8 @@ def process_with_reverse_tracking(
 
                 output_prob_L = processor1.step(imgLV)
                 output_prob_R = processor2.step(imgRV)
-                WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - Subprocess {idx}/{subprocess_len}"
+                eta.step()
+                WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - Subprocess {idx}/{subprocess_len} - {eta.eta(total_frames - current_frame + subprocess_len - idx - 1)}"
 
                 mask_output_L = processor1.output_prob_to_mask(output_prob_L)
                 mask_output_R = processor2.output_prob_to_mask(output_prob_R)
@@ -1315,8 +1352,8 @@ with gr.Blocks() as demo:
         model_selection_dropdown = gr.Dropdown(
             choices=MODEL_NAMES,
             label="Select Matting Model",
-            value="MatAnyone 2",
-            info="MatAnyone 2 recommended for better quality",
+            value=DEFAULT_MODEL,
+            info="MatAnyone-E recommended for better quality and speed",
         )
         gr.Markdown("## Stage 1 - Video")
         input_video = gr.File(label="Upload Video (MKV, MP4 or PKL job)")
