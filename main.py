@@ -40,6 +40,13 @@ import numpy as np
 
 from matanyone2.inference.inference_core import InferenceCore
 from matanyone2.utils.get_default_model import get_matanyone2_model
+
+try:
+    from matanyone_e.inference.inference_core import InferenceCore as InferenceCoreE
+    from matanyone_e.utils.get_default_model import get_matanyone_e_model
+except ImportError:
+    InferenceCoreE = None
+    get_matanyone_e_model = None
 from hydra.core.global_hydra import GlobalHydra
 
 from data.ffmpegstream import FFmpegStream
@@ -61,10 +68,14 @@ MODELS_DIR = "/app/model"
 OUTPUT_DIR = "/app/output"
 DEFAULT_MODEL = "MatAnyone 2"
 # ...
-MODEL_NAMES = ["MatAnyone 2", "MatAnyone"]
+MODEL_NAMES = ["MatAnyone 2", "MatAnyone-E", "MatAnyone"]
 AR_WRITER_NAMES = ["PythonVideoWriter", "FFmpegPipedWriter"]
 DEFAULT_AR_WRITER = "PythonVideoWriter"
-MODEL_FILE_MAPPING = {"MatAnyone": "matanyone.pth", "MatAnyone 2": "matanyone2.pth"}
+MODEL_FILE_MAPPING = {
+    "MatAnyone": "matanyone.pth",
+    "MatAnyone 2": "matanyone2.pth",
+    "MatAnyone-E": "matanyone_e.pth",
+}
 DEBUG = False
 MASK_DEBUG = os.environ.get("MASK_DEBUG", "False").lower() == "true"
 SURPLUS_IGNORE = os.environ.get("SURPLUS_IGNORE", "True").lower() == "true"
@@ -128,6 +139,11 @@ def validate_models():
         print(
             "  - MatAnyone 2: https://github.com/pq-yang/MatAnyone2/releases/download/v1.0.0/matanyone2.pth"
         )
+        print(
+            "  - MatAnyone-E: https://github.com/Shuyun-Wang/MatAnyone-E/releases/download/v1.0.0/matanyone_e.pth"
+        )
+    if get_matanyone_e_model is None:
+        print("WARNING: matanyone_e package not installed, MatAnyone-E unavailable")
 
 
 def unload_model(model_name):
@@ -166,13 +182,26 @@ def load_model(model_name, device):
     except:
         pass
 
-    # Use same loader for both models (as in example)
     print(f"Loading model: {model_name} ({ckpt_path})...")
-    model = get_matanyone2_model(ckpt_path, device)
+    if model_name == "MatAnyone-E":
+        if get_matanyone_e_model is None:
+            raise RuntimeError(
+                "MatAnyone-E selected but matanyone_e package is not installed"
+            )
+        model = get_matanyone_e_model(ckpt_path, device)
+    else:
+        # MatAnyone 1 checkpoints load with the MatAnyone 2 loader
+        model = get_matanyone2_model(ckpt_path, device)
 
     _loaded_models[model_name] = model
     print(f"Model {model_name} loaded successfully.")
     return model
+
+
+def create_processor(model_name, model, device):
+    """Create the inference core matching the model family"""
+    core = InferenceCoreE if model_name == "MatAnyone-E" else InferenceCore
+    return core(model, cfg=model.cfg, device=device)
 
 
 # Validate at startup
@@ -294,10 +323,10 @@ def process_with_reverse_tracking(
     )
 
     matanyone1 = load_model(model_selection, DEVICE_JOB)
-    processor1 = InferenceCore(matanyone1, cfg=matanyone1.cfg, device=DEVICE_JOB)
+    processor1 = create_processor(model_selection, matanyone1, DEVICE_JOB)
 
     matanyone2 = load_model(model_selection, DEVICE_JOB)
-    processor2 = InferenceCore(matanyone2, cfg=matanyone2.cfg, device=DEVICE_JOB)
+    processor2 = create_processor(model_selection, matanyone2, DEVICE_JOB)
 
     for i in range(len(masks)):
         imgLV = prepare_frame(masks[i]["frameL"])
@@ -1223,7 +1252,7 @@ def generate_example(maskL, maskR, model_selection=DEFAULT_MODEL):
 
     with torch.no_grad():
         matanyone1 = load_model(model_selection, DEVICE_JOB)
-        processor1 = InferenceCore(matanyone1, cfg=matanyone1.cfg, device=DEVICE_JOB)
+        processor1 = create_processor(model_selection, matanyone1, DEVICE_JOB)
 
         result = []
 

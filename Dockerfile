@@ -32,6 +32,9 @@ RUN ln -s /app/sam2/sam2.1_hiera_large.pt /app/model/sam2.1_hiera_large.pt
 RUN pip install -q git+https://github.com/pq-yang/MatAnyone2
 RUN wget "https://github.com/pq-yang/MatAnyone/releases/download/v1.0.0/matanyone.pth" -O "/app/model/matanyone.pth"
 RUN wget "https://github.com/pq-yang/MatAnyone2/releases/download/v1.0.0/matanyone2.pth" -O "/app/model/matanyone2.pth"
+# --no-deps: upstream pins torch==2.13.0; runtime deps are already covered by MatAnyone2
+RUN pip install -q --no-deps git+https://github.com/Shuyun-Wang/MatAnyone-E
+RUN wget "https://github.com/Shuyun-Wang/MatAnyone-E/releases/download/v1.0.0/matanyone_e.pth" -O "/app/model/matanyone_e.pth"
 
 RUN mkdir -p /root/.cache/torch/hub/checkpoints
 RUN wget "https://download.pytorch.org/models/resnet50-19c8e357.pth" -O /root/.cache/torch/hub/checkpoints/resnet50-19c8e357.pth
