@@ -149,10 +149,21 @@ class EtaEstimator:
         self.units += 1
 
     def eta(self, remaining_units):
-        if self.start_time is None or self.units < 5:
-            return "ETA: calculating..."
-        per_unit = (time.time() - self.start_time) / self.units
-        return f"ETA: {format_duration(per_unit * max(0, remaining_units))}"
+        # never raise here: the ETA is informational only and must not
+        # abort the running job on unexpected input
+        try:
+            remaining_units = float(remaining_units)
+            if not np.isfinite(remaining_units) or remaining_units < 0:
+                return "ETA: unknown"
+            if self.start_time is None or self.units < 5:
+                return "ETA: calculating..."
+            per_unit = (time.time() - self.start_time) / self.units
+            remaining = per_unit * remaining_units
+            if not np.isfinite(remaining):
+                return "ETA: unknown"
+            return f"ETA: {format_duration(remaining)}"
+        except Exception:
+            return "ETA: unknown"
 
 
 def validate_models():
@@ -390,7 +401,10 @@ def process_with_reverse_tracking(
         ar_writer_instance = PythonVideoWriter(video, "process/masks", output_height, not keepEq and "eq" == projection, crf)
     WORKER_STATUS = "Process Video..."
     eta = EtaEstimator()
-    total_frames = video_info.length or 0
+    try:
+        total_frames = int(video_info.length or 0)
+    except (TypeError, ValueError):
+        total_frames = 0
     while ffmpeg.isOpen():
         img = ffmpeg.read()
         if img is None:
@@ -476,7 +490,7 @@ def process_with_reverse_tracking(
             continue
 
         eta.step()
-        WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - {eta.eta(total_frames - current_frame)}"
+        WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - {eta.eta(total_frames - current_frame if total_frames > 0 else -1)}"
 
         mask_output_L = processor1.output_prob_to_mask(output_prob_L)
         mask_output_R = processor2.output_prob_to_mask(output_prob_R)
@@ -541,7 +555,7 @@ def process_with_reverse_tracking(
                 output_prob_L = processor1.step(imgLV)
                 output_prob_R = processor2.step(imgRV)
                 eta.step()
-                WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - Subprocess {idx}/{subprocess_len} - {eta.eta(total_frames - current_frame + subprocess_len - idx - 1)}"
+                WORKER_STATUS = f"Create Mask {current_frame}/{video_info.length} - Subprocess {idx}/{subprocess_len} - {eta.eta(total_frames - current_frame + subprocess_len - idx - 1 if total_frames > 0 else -1)}"
 
                 mask_output_L = processor1.output_prob_to_mask(output_prob_L)
                 mask_output_R = processor2.output_prob_to_mask(output_prob_R)
